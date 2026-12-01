@@ -190,6 +190,31 @@ describe('errors', () => {
     expect(error.message).toBe('The request failed (502).');
   });
 
+  it('carries the code and the field errors the service passes through', async () => {
+    const fieldError = {
+      field: 'primaryMuscles[0]',
+      code: 'retired_code',
+      message: 'Rectus femoris is retired.',
+      level: 'error',
+    };
+    respond(422, {
+      statusCode: 422,
+      message: 'The exercise has problems to fix.',
+      code: 'invalid_fields',
+      details: { errors: [fieldError] },
+    });
+    const error = await failure(listAdminArticles());
+    expect(error.code).toBe('invalid_fields');
+    expect(error.fieldErrors).toEqual([fieldError]);
+  });
+
+  it('has no field errors when the service sent none', async () => {
+    respond(404, { statusCode: 404, message: 'Not found' });
+    const error = await failure(listAdminArticles());
+    expect(error.code).toBeUndefined();
+    expect(error.fieldErrors).toEqual([]);
+  });
+
   it('reports a service that cannot be reached as status 0', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     const error = await failure(listAdminArticles('sleep'));

@@ -72,6 +72,21 @@ without it contains none of the CMS's code. Until the admin guard lands
 (CMS-S1) the service's article write routes are open, so anyone who finds
 `staging.qyne.one/cms` can change staging's articles.
 
+`/cms` has two sections, switched in the page (no extra routes): **Articles**,
+above, and **Periodization**, the exercise library the plan engine picks from.
+Periodization is a spreadsheet, laid out like the expert's workbook: an
+`exercises` tab (one row per exercise, master values searched as you type) and
+one tab per master list (all 26). A row saves when you leave it.
+**Export to Excel** downloads the library as one `.xlsx` (README, `exercises`,
+then a tab per master, with the database's column names and no ids);
+**Import from Excel** reads one back and upserts it by code: nothing is
+deleted, good rows save, and rows that cannot be saved open in their tab, red,
+with their Excel row number. The workbook is read and written in the browser
+([`src/lib/exercise-workbook.ts`](src/lib/exercise-workbook.ts); the
+`read-excel-file` / `write-excel-file` libraries load only when used). The
+service's `/exercise-library` routes are open until CMS-S1, like the article
+routes.
+
 In dev the CMS calls `/cms-api`, which Vite proxies to `CMS_API_TARGET` — a
 qyne-service running on your machine. Make sure the local service's own
 `DATABASE_URL` is a local database too: its writes land wherever that points.
@@ -94,10 +109,12 @@ src/
     primitives/  Button, Card, Logo, Eyebrow, Tag
     animations/  ScrollReveal, Stagger, AnimatedCounter
     visuals/     product mockups (dashboard, phone, recovery ring)
+    cms/         the CMS sections: articles, and periodization (the sheets, import/export)
   pages/         one component per route
   hooks/         shared React hooks
   data/          static content (article categories, metric reference)
-  lib/           site config/nav (`site.ts`), the articles API client, sports data, `cn()` helper
+  lib/           site config/nav (`site.ts`), the articles and CMS API clients, the exercise
+                 sheet and workbook models (pure, tested), sports data, `cn()` helper
   styles/        theme.css — the Tailwind v4 design tokens
 ```
 

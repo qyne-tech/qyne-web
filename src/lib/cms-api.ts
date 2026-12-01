@@ -86,19 +86,42 @@ const UNREACHABLE = import.meta.env.DEV
 
 const TOO_MANY_REQUESTS = 'Too many requests, try again shortly';
 
+/**
+ * One problem the service found, pointing at the form field it is about
+ * (`name`, `tags[1]`, `equipment[0].items[2].quantity`). The exercise library
+ * answers its 409s and 422s with a list of these.
+ */
+export interface CmsFieldError {
+  field: string;
+  /** A stable code to switch on, e.g. `retired_code`, `stale_version`. */
+  code: string;
+  message: string;
+  /** `warning` is shown but never blocks a save. */
+  level: 'error' | 'warning';
+}
+
 /** A request the service refused, or one that never reached it (`status` 0). */
 export class CmsApiError extends Error {
   readonly status: number;
+  /** The service's machine-readable reason, when it gave one (`stale_version`). */
+  readonly code?: string;
+  /** Field errors from `details.errors`, for the form to show beside each input. */
+  readonly fieldErrors: CmsFieldError[];
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string, fieldErrors: CmsFieldError[] = []) {
     super(message);
     this.name = 'CmsApiError';
     this.status = status;
+    this.code = code;
+    this.fieldErrors = fieldErrors;
   }
 }
 
-/** Every CMS request. The admin's auth header goes here once CMS-S1 lands. */
-async function cmsRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+/**
+ * Every CMS request, the article CMS's and the exercise library's. The admin's
+ * auth header goes here once CMS-S1 lands.
+ */
+export async function cmsRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
@@ -113,26 +136,36 @@ async function cmsRequest<T>(method: string, path: string, body?: unknown): Prom
     throw new CmsApiError(0, UNREACHABLE);
   }
 
-  if (!response.ok) throw new CmsApiError(response.status, await errorMessage(response));
+  if (!response.ok) throw await refusal(response);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
-/** The message to show for a failed request, from NestJS's error body when it has one. */
-async function errorMessage(response: Response): Promise<string> {
-  if (response.status === 429) return TOO_MANY_REQUESTS;
+/**
+ * The error for a failed request: NestJS's message, and the `code` and
+ * `details.errors` the service passes through on a 4xx when it has them.
+ */
+async function refusal(response: Response): Promise<CmsApiError> {
+  if (response.status === 429) return new CmsApiError(429, TOO_MANY_REQUESTS);
   const fallback = `The request failed (${response.status}).`;
+  let payload: { message?: unknown; code?: unknown; details?: { errors?: unknown } };
   try {
-    const payload = (await response.json()) as { message?: unknown };
-    if (typeof payload.message === 'string' && payload.message) return payload.message;
-    if (Array.isArray(payload.message) && payload.message.length > 0) {
-      return payload.message.join('. ');
-    }
-    return fallback;
+    payload = (await response.json()) as typeof payload;
   } catch {
     // Not JSON: a proxy error page, or an empty body.
-    return fallback;
+    return new CmsApiError(response.status, fallback);
   }
+  const message =
+    typeof payload.message === 'string' && payload.message
+      ? payload.message
+      : Array.isArray(payload.message) && payload.message.length > 0
+        ? payload.message.join('. ')
+        : fallback;
+  const code = typeof payload.code === 'string' ? payload.code : undefined;
+  const fieldErrors = Array.isArray(payload.details?.errors)
+    ? (payload.details.errors as CmsFieldError[])
+    : [];
+  return new CmsApiError(response.status, message, code, fieldErrors);
 }
 
 /** Every article, drafts included: one metric's in display order, or all grouped by metric. */
