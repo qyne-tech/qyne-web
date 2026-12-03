@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Download, Upload } from 'lucide-react';
 import { ErrorBanner } from './FormBits';
 import { ExerciseSheet, type ImportedExerciseRow } from './sheet/ExerciseSheet';
@@ -8,8 +9,8 @@ import { readAllExercises, readLibrary } from './sheet/library-snapshot';
 import { downloadWorkbook, readWorkbook } from './sheet/workbook-file';
 import { Button } from '../../primitives/Button';
 import { useCmsResource } from '../../../hooks/useCmsResource';
+import { cmsKeys, invalidateLibraryLists, loadAllFormLists } from '../../../lib/cms-query';
 import {
-  getFormOptions,
   listMasters,
   type ImportResult,
   type MasterSummary,
@@ -52,9 +53,12 @@ function orderMasters(masters: readonly MasterSummary[]): MasterSummary[] {
  */
 export function PeriodizationCms() {
   const [tab, setTab] = useState<string>(EXERCISES_TAB);
+  // Tabs opened once stay on the page, hidden: their rows, edits and scroll
+  // are still there when the expert comes back, with nothing loaded again.
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([EXERCISES_TAB]));
   const [reloadKey, setReloadKey] = useState(0);
-  const options = useCmsResource('form-options', getFormOptions);
-  const masters = useCmsResource('masters', listMasters);
+  const queryClient = useQueryClient();
+  const masters = useCmsResource(cmsKeys.masters, listMasters);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const [importing, setImporting] = useState<{ fileName: string; parsed: ParsedWorkbook } | null>(null);
@@ -65,24 +69,28 @@ export function PeriodizationCms() {
   const ordered = masters.state.status === 'ready' ? orderMasters(masters.state.data) : [];
   const current = ordered.find((m) => m.name === tab);
 
-  /** A master row changed: the exercise sheet's lists and the counts reload. */
+  const openTab = (id: string) => {
+    setTab(id);
+    setVisited((current) => (current.has(id) ? current : new Set(current).add(id)));
+  };
+
+  /** A master row changed: the form's lists are dropped (each reloads when next used) and the counts reload. */
   const onMasterChanged = useCallback(() => {
-    void options.reload();
+    void invalidateLibraryLists(queryClient);
     void masters.reload();
-  }, [options, masters]);
+  }, [queryClient, masters]);
 
   const exportWorkbook = async () => {
-    if (options.state.status !== 'ready') return;
     setBusy('Reading the library…');
     setError(undefined);
     try {
-      const library = await readLibrary();
+      const [library, options] = await Promise.all([readLibrary(), loadAllFormLists(queryClient)]);
       const exercises = await readAllExercises(library.exercises.map((e) => e.exerciseCode));
       const tabs = buildWorkbook({
         exercises,
         masters: orderMasters(library.masters),
         rows: library.rows,
-        options: options.state.data,
+        options,
       });
       setBusy('Writing the file…');
       await downloadWorkbook(tabs, `qyne-exercise-library-${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -93,12 +101,12 @@ export function PeriodizationCms() {
   };
 
   const pickFile = async (file: File | undefined) => {
-    if (!file || options.state.status !== 'ready') return;
+    if (!file) return;
     setBusy('Reading the file…');
     setError(undefined);
     try {
-      const [tabs, library] = await Promise.all([readWorkbook(file), readLibrary()]);
-      const parsed = parseWorkbook(tabs, { ...library, options: options.state.data });
+      const [tabs, library, options] = await Promise.all([readWorkbook(file), readLibrary(), loadAllFormLists(queryClient)]);
+      const parsed = parseWorkbook(tabs, { ...library, options });
       setImporting({ fileName: file.name, parsed });
     } catch (caught) {
       setError(
@@ -134,7 +142,7 @@ export function PeriodizationCms() {
     setReloadKey((k) => k + 1);
     onMasterChanged();
     const firstFailing = Object.keys(masterRows)[0] ?? (exerciseRows.length > 0 ? EXERCISES_TAB : undefined);
-    if (firstFailing) setTab(firstFailing);
+    if (firstFailing) openTab(firstFailing);
   };
 
   const tabButton = (id: string, label: string, count?: number, failing?: boolean) => (
@@ -143,7 +151,7 @@ export function PeriodizationCms() {
       type="button"
       role="tab"
       aria-selected={tab === id}
-      onClick={() => setTab(id)}
+      onClick={() => openTab(id)}
       className={cn(
         'flex shrink-0 items-center gap-1.5 rounded-t-md border border-b-0 px-3 py-1.5 text-[13px] capitalize transition-colors',
         tab === id ? 'border-border bg-surface text-ink' : 'border-transparent text-muted hover:text-ink',
@@ -163,11 +171,11 @@ export function PeriodizationCms() {
         </p>
         <div className="flex shrink-0 items-center gap-2">
           {busy && <span className="font-mono text-xs text-faint" role="status">{busy}</span>}
-          <Button size="sm" variant="secondary" disabled={!!busy || options.state.status !== 'ready'} onClick={() => void exportWorkbook()}>
+          <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void exportWorkbook()}>
             <Download aria-hidden className="size-4" />
             Export to Excel
           </Button>
-          <Button size="sm" variant="secondary" disabled={!!busy || options.state.status !== 'ready'} onClick={() => fileRef.current?.click()}>
+          <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => fileRef.current?.click()}>
             <Upload aria-hidden className="size-4" />
             Import from Excel
           </Button>
@@ -192,21 +200,36 @@ export function PeriodizationCms() {
         {tabButton(EXERCISES_TAB, 'Exercises', undefined, !!importedExercises)}
         <span aria-hidden className="mx-1.5 my-2 w-px shrink-0 bg-border" />
         {ordered.map((m) => tabButton(m.name, m.name.replace(/_/g, ' '), m.rows, !!importedMasters[m.name]))}
+        {masters.state.status === 'error' && (
+          <button type="button" className="shrink-0 px-3 py-1.5 text-[13px] text-danger hover:underline" onClick={() => void masters.reload()}>
+            The list tabs could not be loaded. Try again
+          </button>
+        )}
       </div>
 
       <div className="mt-6">
-        {options.state.status !== 'ready' ? (
-          <p className="text-sm text-muted">
-            {options.state.status === 'error'
-              ? 'The lists behind the sheet could not be loaded. Is qyne-service running?'
-              : 'Loading the sheet…'}
-          </p>
-        ) : tab === EXERCISES_TAB ? (
-          <ExerciseSheet options={options.state.data} reloadKey={reloadKey} imported={importedExercises} />
-        ) : current ? (
-          <MasterSheet key={`${current.name}:${reloadKey}`} master={current} onChanged={onMasterChanged} imported={importedMasters[current.name]} />
-        ) : (
-          <p className="text-sm text-muted">Loading the lists…</p>
+        {/* Only the tab on show loads: Exercises at first, a master when its tab is opened. */}
+        <div hidden={tab !== EXERCISES_TAB}>
+          <ExerciseSheet reloadKey={reloadKey} imported={importedExercises} />
+        </div>
+        {ordered
+          .filter((m) => visited.has(m.name))
+          .map((m) => (
+            <div key={m.name} hidden={tab !== m.name}>
+              <MasterSheet key={`${m.name}:${reloadKey}`} master={m} onChanged={onMasterChanged} imported={importedMasters[m.name]} />
+            </div>
+          ))}
+        {tab !== EXERCISES_TAB && !current && (
+          masters.state.status === 'error' ? (
+            <p className="text-sm text-muted">
+              The lists could not be loaded.{' '}
+              <button type="button" className="text-ink underline" onClick={() => void masters.reload()}>
+                Try again
+              </button>
+            </p>
+          ) : (
+            <p className="text-sm text-muted">Loading the lists…</p>
+          )
         )}
       </div>
 

@@ -87,6 +87,15 @@ const UNREACHABLE = import.meta.env.DEV
 const TOO_MANY_REQUESTS = 'Too many requests, try again shortly';
 
 /**
+ * How long a CMS request may take before it is given up. The service cancels
+ * a stuck read after 10 s; this is the browser's own limit, so a request that
+ * never answers ends in an error with a retry instead of a spinner for ever.
+ */
+export const CMS_REQUEST_TIMEOUT_MS = 20_000;
+
+const TIMED_OUT = 'qyne-service took too long to answer. Try again.';
+
+/**
  * One problem the service found, pointing at the form field it is about
  * (`name`, `tags[1]`, `equipment[0].items[2].quantity`). The exercise library
  * answers its 409s and 422s with a list of these.
@@ -131,9 +140,11 @@ export async function cmsRequest<T>(method: string, path: string, body?: unknown
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(CMS_REQUEST_TIMEOUT_MS),
     });
-  } catch {
-    throw new CmsApiError(0, UNREACHABLE);
+  } catch (caught) {
+    const isTimeout = caught instanceof DOMException && caught.name === 'TimeoutError';
+    throw new CmsApiError(0, isTimeout ? TIMED_OUT : UNREACHABLE);
   }
 
   if (!response.ok) throw await refusal(response);

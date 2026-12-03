@@ -4,9 +4,11 @@ import { emptyExercise } from './exercise-form';
 import type { FormOptions } from './exercise-library-api';
 import {
   clearedValue,
+  columnMasters,
   columnOptions,
   formatCell,
   formatEquipment,
+  labelOptions,
   moveSelection,
   publishGroup,
   SHEET_COLUMNS,
@@ -82,6 +84,37 @@ describe('cells', () => {
   it('show equipment as the workbook wrote it: + all needed, or alternatives', () => {
     expect(formatCell(row, column('equipment'), options)).toBe('Dumbbell ×2 or Kettlebell + Bench');
     expect(formatEquipment([], (c) => c)).toBe('');
+  });
+
+  it('show the row’s own names before any list is loaded, and codes only as a last resort', () => {
+    const none: FormOptions = { masters: {}, metricUnits: [] };
+    const labels = {
+      muscles: { quadriceps: 'Quadriceps' },
+      equipment: { dumbbell: 'Dumbbell', kettlebell: 'Kettlebell', bench: 'Bench' },
+      units: { s: 'Seconds' },
+    };
+    expect(formatCell(row, column('primaryMuscles'), none, labels)).toBe('Quadriceps, gluteus_maximus');
+    expect(formatCell(row, column('equipment'), none, labels)).toBe('Dumbbell ×2 or Kettlebell + Bench');
+    expect(formatCell({ ...row, timeUnit: 's' }, column('timeUnit'), none, labels)).toBe('Seconds');
+    // A loaded list wins over the row's names.
+    expect(formatCell(row, column('primaryMuscles'), options, { muscles: { quadriceps: 'Old name' } })).toBe(
+      'Quadriceps, Gluteus maximus',
+    );
+  });
+
+  it('offer the row’s own names as options while the list loads', () => {
+    expect(labelOptions(column('goals'), { goals: { strength: 'Strength' } })).toEqual([
+      { code: 'strength', name: 'Strength', description: null, active: true, parents: {} },
+    ]);
+    expect(labelOptions(column('goals'))).toEqual([]);
+  });
+
+  it('know which lists a column needs, loaded when the column is first used', () => {
+    expect(columnMasters(column('primaryMuscles'))).toEqual(['muscles']);
+    expect(columnMasters(column('timeUnit'))).toEqual(['units', 'metric_units']);
+    expect(columnMasters(column('name'))).toEqual([]);
+    expect(columnMasters(column('load'))).toEqual([]);
+    expect(columnMasters(column('substitutes'))).toEqual([]);
   });
 
   it('know what clearing a cell means', () => {

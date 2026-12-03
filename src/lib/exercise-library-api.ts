@@ -79,9 +79,16 @@ export interface StoredExercise extends ExerciseForm {
   rowVersion: number;
 }
 
-/** One sheet row: the whole exercise, and what a draft still needs to publish. */
+/** Master → code → name, for the codes one sheet row holds. */
+export type SheetLabels = Record<string, Record<string, string>>;
+
+/**
+ * One sheet row: the whole exercise, what a draft still needs to publish, and
+ * the names of its codes, so the sheet shows names before loading any list.
+ */
 export interface SheetRow extends StoredExercise {
   warnings: CmsFieldError[];
+  labels: SheetLabels;
 }
 
 /** What a save answers. `changed: false` means nothing was written. */
@@ -268,8 +275,13 @@ function queryString(params: Record<string, string | number | string[] | undefin
 
 const BASE = '/exercise-library';
 
-export function getFormOptions(): Promise<FormOptions> {
-  return cmsRequest('GET', `${BASE}/form-options`);
+/**
+ * The form's lists: every one, or only `masters`, so a sheet loads a column's
+ * list when the column is used. `metricUnits` is empty unless `metric_units`
+ * is named.
+ */
+export function getFormOptions(masters?: readonly string[]): Promise<FormOptions> {
+  return cmsRequest('GET', `${BASE}/form-options${queryString({ masters: masters ? [...masters] : undefined })}`);
 }
 
 export function listExercises(query: ExerciseListQuery = {}): Promise<ExerciseListPage> {

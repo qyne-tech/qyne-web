@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Maximize2, Plus, Search, Trash2 } from 'lucide-react';
 import { CellEditor, type EditEnd } from './CellEditor';
 import { DataGrid } from './DataGrid';
 import type { GridColumn, GridFocusRequest, GridRowView } from '../../../../lib/data-grid';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { ExerciseFormModal } from '../ExerciseFormModal';
+import { useFormLists } from '../../../../hooks/useFormLists';
+import { cmsKeys, loadAllFormLists } from '../../../../lib/cms-query';
 import { ErrorBanner, StatusTag } from '../FormBits';
 import { Button } from '../../../primitives/Button';
 import { fieldClass } from '../../../primitives/field-styles';
@@ -20,12 +23,13 @@ import {
   updateExercise,
   type ExerciseForm,
   type ExerciseStatus,
-  type FormOptions,
+  type SheetLabels,
   type SheetRow,
   type StatusCounts,
 } from '../../../../lib/exercise-library-api';
 import {
   clearedValue,
+  columnMasters,
   FROZEN_COLUMNS,
   formatCell,
   publishGroup,
@@ -100,10 +104,13 @@ interface RowState {
   problem?: { message: string; isStale?: boolean; together?: string[] };
   /** The workbook row it came from, when an import put it here. */
   excelRow?: number;
+  /** Names of the codes it was loaded with, shown until a column's list is loaded. */
+  labels?: SheetLabels;
 }
 
 function fromSheetRow(row: SheetRow): RowState {
-  const { status, rowVersion, warnings, ...values } = row;
+  // `labels` is for showing the row, never part of the form that is saved.
+  const { status, rowVersion, warnings, labels, ...values } = row;
   const form = { ...emptyExercise(), ...values };
   return {
     key: row.exerciseCode,
@@ -113,6 +120,7 @@ function fromSheetRow(row: SheetRow): RowState {
     isSaving: false,
     errors: [],
     warnings,
+    labels,
   };
 }
 
@@ -127,11 +135,9 @@ const isUntouchedNew = (row: RowState) => row.stored === null && !isDirty(row);
  * import could not save land at the top, red, with their Excel row number.
  */
 export function ExerciseSheet({
-  options,
   reloadKey,
   imported,
 }: {
-  options: FormOptions;
   /** Changes when something was written elsewhere: the sheet reloads. */
   reloadKey: number;
   /** Rows an import could not save; a new `nonce` puts them in the sheet. */
@@ -149,6 +155,18 @@ export function ExerciseSheet({
   const [deleting, setDeleting] = useState<RowState | null>(null);
   const [sheetError, setSheetError] = useState<string>();
   const [focusRequest, setFocusRequest] = useState<GridFocusRequest>();
+  /** Bumped by Try again, after the first page failed to load. */
+  const [attempt, setAttempt] = useState(0);
+  // No list is loaded up front: rows come with their names, and a column's
+  // list loads when the cursor reaches it, or the full form or import needs all.
+  const queryClient = useQueryClient();
+  const lists = useFormLists();
+  const options = lists.options;
+  const ensureLists = lists.ensure;
+  const onColumnSelect = useCallback(
+    (column: GridColumn) => ensureLists(columnMasters(sheetColumn(column))),
+    [ensureLists],
+  );
   const rowsRef = useRef(rows);
   const newRowCount = useRef(0);
 
@@ -163,13 +181,25 @@ export function ExerciseSheet({
     return () => clearTimeout(timer);
   }, [typed]);
 
-  // Page 1 of the list, then those rows whole, in one call.
+  // Page 1 of the list, then those rows whole, in one call. Through the
+  // query cache only so that callers at the same moment share one request
+  // (React runs this effect twice in dev); `staleTime: 0` keeps it as fresh
+  // as before: every change of tab, search or sort asks the service again.
   useEffect(() => {
     let isLive = true;
     void (async () => {
       try {
-        const page = await listExercises({ status: tab.statuses, q: query, sort, limit: PAGE_SIZE });
-        const full = page.items.length > 0 ? await getSheetRows(page.items.map((i) => i.exerciseCode)) : [];
+        const { page, full } = await queryClient.fetchQuery({
+          queryKey: cmsKeys.exercisePage({ statuses: tab.statuses, query, sort }),
+          queryFn: async () => {
+            const page = await listExercises({ status: tab.statuses, q: query, sort, limit: PAGE_SIZE });
+            const full = page.items.length > 0 ? await getSheetRows(page.items.map((i) => i.exerciseCode)) : [];
+            return { page, full };
+          },
+          staleTime: 0,
+          gcTime: 0,
+          retry: false,
+        });
         if (!isLive) return;
         // Rows an import left to fix stay on top across a reload.
         setRows((current) => [
@@ -186,7 +216,7 @@ export function ExerciseSheet({
     return () => {
       isLive = false;
     };
-  }, [tab, query, sort, reloadKey]);
+  }, [tab, query, sort, reloadKey, attempt, queryClient]);
 
   // Rows an import could not save: on top, red, with their Excel row.
   const [handledImport, setHandledImport] = useState<number>();
@@ -544,7 +574,17 @@ export function ExerciseSheet({
           <p className="rounded-lg border border-border px-4 py-8 text-sm text-muted">Loading the sheet…</p>
         ) : loadState === 'error' ? (
           <p className="rounded-lg border border-border px-4 py-8 text-sm text-muted">
-            The exercises could not be loaded.{import.meta.env.DEV && ' Is qyne-service running locally?'}
+            The exercises could not be loaded.{import.meta.env.DEV && ' Is qyne-service running locally?'}{' '}
+            <button
+              type="button"
+              className="text-ink underline"
+              onClick={() => {
+                setLoadState('loading');
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
           </p>
         ) : (
           <DataGrid
@@ -553,16 +593,24 @@ export function ExerciseSheet({
             frozen={FROZEN_COLUMNS}
             rows={rows}
             view={view}
-            cellText={(row, column) => formatCell(row.values, sheetColumn(column), options)}
+            cellText={(row, column) => formatCell(row.values, sheetColumn(column), options, row.labels)}
+            onColumnSelect={onColumnSelect}
             lockedReason={(row, column) =>
               column.key === 'exerciseCode' && row.stored && row.stored.status !== 'draft'
                 ? 'Fixed once published: plans and logs point at it.'
                 : null
             }
-            renderEditor={(row, column, initialText, onEnd: (end: EditEnd) => void) => (
-              <CellEditor column={sheetColumn(column)} row={row.values} options={options} initialText={initialText}
-                onChange={(value) => setValue(row, column, value)} onEnd={onEnd} />
-            )}
+            renderEditor={(row, column, initialText, onEnd: (end: EditEnd) => void) => {
+              const masters = columnMasters(sheetColumn(column));
+              const states = masters.map((m) => lists.stateOf(m));
+              return (
+                <CellEditor column={sheetColumn(column)} row={row.values} options={options} labels={row.labels}
+                  listState={states.includes('error') ? 'error' : states.every((st) => st === 'ready') ? 'ready' : 'loading'}
+                  onRetry={() => lists.retry(masters)}
+                  initialText={initialText}
+                  onChange={(value) => setValue(row, column, value)} onEnd={onEnd} />
+              );
+            }}
             onClear={(row, column) => setValue(row, column, clearedValue(sheetColumn(column)))}
             onToggle={(row, column) => setValue(row, column, !row.values[column.key as keyof ExerciseForm])}
             onRowLeave={onRowLeave}
@@ -574,7 +622,14 @@ export function ExerciseSheet({
                 onOpen={() => {
                   void (async () => {
                     const stored = isDirty(row) ? await saveRow(row.key) : row.stored;
-                    if (stored) setFormCode(stored.exerciseCode);
+                    if (!stored) return;
+                    // The full form shows every field, so it waits for every list (one request).
+                    try {
+                      await loadAllFormLists(queryClient);
+                      setFormCode(stored.exerciseCode);
+                    } catch (caught) {
+                      setSheetError(caught instanceof Error ? caught.message : 'The form could not be opened.');
+                    }
                   })();
                 }}
                 onStatus={(status) => void changeStatus(row, status)}

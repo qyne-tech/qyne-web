@@ -85,6 +85,7 @@ describe('building the workbook', () => {
     status: 'published',
     rowVersion: 3,
     warnings: [],
+    labels: {},
     primaryMuscles: ['quadriceps', 'gluteus_maximus'],
     complexity: 2,
     usesBodyweight: true,
@@ -207,11 +208,18 @@ describe('reading a workbook back', () => {
     expect(mystery.status).toBeUndefined();
   });
 
-  it('reports what it skipped: an unknown tab, column or status', () => {
+  it('holds back a row whose status is not one of the three', () => {
+    const mystery = parsed.exercises[1];
+    expect(mystery.errors).toEqual([
+      { field: 'status', code: 'unreadable_cell', message: '“live” is not draft, published or archived.', level: 'error' },
+    ]);
+    expect(toImportRequest(parsed).exercises.map((e) => e.form.exerciseCode)).not.toContain(mystery.form.exerciseCode);
+  });
+
+  it('reports what it skipped: an unknown tab or column', () => {
     expect(parsed.problems.map((p) => p.message)).toEqual([
       'Column “colour” is not a muscles field; it was skipped.',
       '“Notes” is not the exercises tab or a master; it was skipped.',
-      'Status “live” is not draft, published or archived; the row keeps its status.',
     ]);
   });
 
@@ -302,6 +310,28 @@ describe('cells the service would refuse the whole file for', () => {
     // A date in a text column reads as its day.
     expect(parsed.exercises[5].form.notes).toBe('2026-01-02');
     expect(parsed.exercises[0].form.usesBodyweight).toBe(false);
+  });
+
+  it('takes only the fixed logging values, by code or label, and names them when wrong', () => {
+    const logging = parseWorkbook(
+      [
+        {
+          sheet: 'exercises',
+          data: [
+            ['name', 'exercise_code', 'primary_metric', 'load', 'reps', 'time', 'distance'],
+            ['Fine', 'fine', 'reps', 'Band level', 'Required', 'optional', null],
+            ['Typos', 'typos', 'Weight', 'heavy', 'yes', 'always', 'Requird'],
+          ],
+        },
+      ],
+      context,
+    );
+    const [fine, typos] = logging.exercises;
+    expect(fine.errors).toEqual([]);
+    expect(fine.form).toMatchObject({ primaryMetric: 'REPS', load: 'band', reps: 'required', time: 'optional', distance: null });
+    expect(typos.errors.map((e) => e.field)).toEqual(['primaryMetric', 'load', 'reps', 'time', 'distance']);
+    expect(typos.errors[0].message).toBe('“Weight” is not one of: Load, Reps, Time, Distance.');
+    expect(toImportRequest(logging).exercises.map((e) => e.form.exerciseCode)).toEqual(['fine']);
   });
 
   it('reads a column written twice only once, and says so', () => {
