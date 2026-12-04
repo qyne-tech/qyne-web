@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CmsGate } from '../components/cms/CmsGate';
 import { ArticlesCms } from '../components/cms/ArticlesCms';
 import { PeriodizationCms } from '../components/cms/periodization/PeriodizationCms';
 import { Nav } from '../components/layout/Nav';
@@ -31,7 +32,7 @@ type SectionId = (typeof SECTIONS)[number]['id'];
  * unguarded until CMS-S1, so this page talks only to a local qyne-service in
  * dev, through the `/cms-api` proxy.
  */
-export default function Cms() {
+function CmsContent() {
   const [section, setSection] = useState<SectionId>('articles');
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
 
@@ -90,5 +91,18 @@ export default function Cms() {
         </main>
       )}
     </>
+  );
+}
+
+/**
+ * Admin only. The CMS itself is unchanged; `CmsGate` shows a sign-in (and,
+ * for a non-admin, a plain notice) until the token names an admin. The gate
+ * is UX — qyne-service's admin guard is what protects the write API.
+ */
+export default function Cms() {
+  return (
+    <CmsGate>
+      <CmsContent />
+    </CmsGate>
   );
 }
