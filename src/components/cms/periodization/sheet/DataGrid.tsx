@@ -47,6 +47,7 @@ export function DataGrid<Row>({
   renderStatus,
   emptyText,
   focusRequest,
+  onColumnSelect,
 }: {
   /** The grid's accessible name. */
   label: string;
@@ -74,6 +75,11 @@ export function DataGrid<Row>({
   renderStatus: (row: Row) => ReactNode;
   emptyText: string;
   focusRequest?: GridFocusRequest;
+  /**
+   * The cursor reached a column: the page can start loading what its cells
+   * edit with, before the expert opens one. Keep it stable (useCallback).
+   */
+  onColumnSelect?: (column: GridColumn) => void;
 }) {
   // The selection follows its row by key, so rows added or dropped above it
   // never move it onto another row.
@@ -112,6 +118,11 @@ export function DataGrid<Row>({
     const row = rows[views.findIndex((v) => v.key === previous)];
     if (row !== undefined) onRowLeave(row);
   }, [selectedKey, rows, views, onRowLeave]);
+
+  const cursorColumn = selected ? columns[selected.column] : undefined;
+  useEffect(() => {
+    if (cursorColumn) onColumnSelect?.(cursorColumn);
+  }, [cursorColumn, onColumnSelect]);
 
   // The selected cell stays in view as the selection moves.
   useEffect(() => {

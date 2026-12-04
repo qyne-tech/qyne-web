@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { CmsGate } from '../components/cms/CmsGate';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { ArticlesCms } from '../components/cms/ArticlesCms';
 import { PeriodizationCms } from '../components/cms/periodization/PeriodizationCms';
 import { Nav } from '../components/layout/Nav';
 import { Container } from '../components/primitives/Container';
 import { Eyebrow } from '../components/primitives/Eyebrow';
 import { Seo } from '../components/primitives/Seo';
+import { createCmsQueryClient } from '../lib/cms-query';
 import { cn } from '../lib/utils';
 
 /** The CMS's sections, switched inside the page: the URL stays `/cms`. */
@@ -33,11 +35,21 @@ type SectionId = (typeof SECTIONS)[number]['id'];
  * dev, through the `/cms-api` proxy.
  */
 function CmsContent() {
+  // One cache for the CMS, made once per visit to /cms and kept until it is
+  // left: data loaded on one tab or section is still there on coming back.
+  const [queryClient] = useState(createCmsQueryClient);
   const [section, setSection] = useState<SectionId>('articles');
+  // A section opened once stays on the page, hidden: switching back shows it
+  // as it was left, with nothing loaded again.
+  const [visited, setVisited] = useState<ReadonlySet<SectionId>>(() => new Set(['articles']));
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const openSection = (id: SectionId) => {
+    setSection(id);
+    setVisited((was) => (was.has(id) ? was : new Set(was).add(id)));
+  };
 
   return (
-    <>
+    <QueryClientProvider client={queryClient}>
       <Seo
         title="CMS — QYNE"
         description="QYNE’s articles and the periodization exercise library."
@@ -58,7 +70,7 @@ function CmsContent() {
               <p className="mt-3 text-[15px] text-muted">{current.intro}</p>
             </div>
             <span className="shrink-0 font-mono text-[11px] font-medium tracking-[0.06em] text-warning">
-              DEV ONLY · writes go to a local qyne-service
+              {import.meta.env.DEV ? 'DEV ONLY · writes go to a local qyne-service' : 'STAGING · writes go to the staging qyne-service'}
             </span>
           </div>
           <div role="tablist" aria-label="CMS sections" className="mt-6 flex gap-1">
@@ -68,7 +80,7 @@ function CmsContent() {
                 type="button"
                 role="tab"
                 aria-selected={section === s.id}
-                onClick={() => setSection(s.id)}
+                onClick={() => openSection(s.id)}
                 className={cn(
                   'border-b-2 px-4 pb-3 text-[15px] font-medium transition-colors',
                   section === s.id ? 'border-primary text-ink' : 'border-transparent text-muted hover:text-ink',
@@ -81,16 +93,17 @@ function CmsContent() {
         </Container>
       </section>
 
-      {section === 'articles' ? (
-        <ArticlesCms />
-      ) : (
-        <main id="main" className="pt-10 pb-24">
+      <div hidden={section !== 'articles'}>
+        <ArticlesCms isShown={section === 'articles'} />
+      </div>
+      {visited.has('periodization') && (
+        <main id={section === 'periodization' ? 'main' : undefined} hidden={section !== 'periodization'} className="pt-10 pb-24">
           <Container>
             <PeriodizationCms />
           </Container>
         </main>
       )}
-    </>
+    </QueryClientProvider>
   );
 }
 

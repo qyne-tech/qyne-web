@@ -438,7 +438,7 @@ function parseExerciseTab(
       if (column === STATUS_COLUMN) {
         const text = normalise(String(cell ?? ''));
         if (EXERCISE_STATUSES.includes(text as ExerciseStatus)) status = text as ExerciseStatus;
-        else if (text !== '') problems.push({ tab: EXERCISES_TAB, row: i + 2, message: `Status “${String(cell)}” is not draft, published or archived; the row keeps its status.` });
+        else if (text !== '') errors.push(cellError('status', `“${cellText(cell)}” is not draft, published or archived.`));
         return;
       }
       const read = readCell(column, cell, lookup, exerciseCodes);
@@ -477,8 +477,14 @@ function readCell(
       const level = Number(text);
       return Number.isInteger(level) ? { value: level } : { error: `“${text}” is not a whole number.` };
     }
-    case 'fixed':
-      return { value: text === '' ? null : fixedCode(column.values ?? [], text) };
+    case 'fixed': {
+      if (text === '') return { value: null };
+      const values = column.values ?? [];
+      const code = fixedCode(values, text);
+      return values.includes(code)
+        ? { value: code }
+        : { error: `“${text}” is not one of: ${values.map((v) => FIXED_LABELS[v] ?? v).join(', ')}.` };
+    }
     case 'unit':
       return { value: text === '' ? null : matchCode(lookup.get('units') ?? [], text.replace(/\s*\(default\)$/i, '')) };
     case 'search-one':
