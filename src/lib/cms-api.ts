@@ -10,6 +10,7 @@
  * deploy workflow forces the flag off for production.
  */
 import { apiUrl } from './site';
+import { accessToken } from './cms-auth';
 
 /** The service's metric keys, in the order the app and the site list them. */
 export const ARTICLE_METRICS = [
@@ -133,6 +134,11 @@ export class CmsApiError extends Error {
 export async function cmsRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  // The admin's bearer token (CMS-S1). Attached to every CMS request so the
+  // service's AdminGuard can authorise it; omitted only when signed out, where
+  // the request will 401 and the gate will have shown the sign-in anyway.
+  const token = await accessToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
 
   let response: Response;
   try {

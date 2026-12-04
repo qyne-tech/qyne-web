@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CmsGate } from '../components/cms/CmsGate';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ArticlesCms } from '../components/cms/ArticlesCms';
 import { PeriodizationCms } from '../components/cms/periodization/PeriodizationCms';
@@ -33,7 +34,7 @@ type SectionId = (typeof SECTIONS)[number]['id'];
  * unguarded until CMS-S1, so this page talks only to a local qyne-service in
  * dev, through the `/cms-api` proxy.
  */
-export default function Cms() {
+function CmsContent() {
   // One cache for the CMS, made once per visit to /cms and kept until it is
   // left: data loaded on one tab or section is still there on coming back.
   const [queryClient] = useState(createCmsQueryClient);
@@ -103,5 +104,18 @@ export default function Cms() {
         </main>
       )}
     </QueryClientProvider>
+  );
+}
+
+/**
+ * Admin only. The CMS itself is unchanged; `CmsGate` shows a sign-in (and,
+ * for a non-admin, a plain notice) until the token names an admin. The gate
+ * is UX — qyne-service's admin guard is what protects the write API.
+ */
+export default function Cms() {
+  return (
+    <CmsGate>
+      <CmsContent />
+    </CmsGate>
   );
 }
