@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { ArticleGrid } from './ArticleGrid';
 import { ArticleModal, type ArticleModalTarget } from './ArticleModal';
@@ -8,6 +9,7 @@ import { Container } from '../primitives/Container';
 import { Eyebrow } from '../primitives/Eyebrow';
 import { CATEGORIES, categoryByMetric } from '../../data/articles';
 import { useAdminArticles } from '../../hooks/useAdminArticles';
+import { cmsKeys } from '../../lib/cms-query';
 import {
   CmsApiError,
   reorderArticles,
@@ -24,7 +26,8 @@ import { cn } from '../../lib/utils';
  * (`/articles`), with drafts shown and the admin's actions on each card.
  * Edits open in a modal; the URL never changes.
  */
-export function ArticlesCms() {
+/** `isShown`: false while another CMS section is on show; the page's `main` landmark is then that section's. */
+export function ArticlesCms({ isShown = true }: { isShown?: boolean }) {
   const [selected, setSelected] = useState<ArticleMetric | null>(null);
   // Every article, for the sidebar's counts and the "All articles" view; and
   // the selected metric's list, read on its own as `?metric=`.
@@ -37,7 +40,10 @@ export function ArticlesCms() {
   const [isBusy, setIsBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const reloadLists = () => Promise.all([all.reload(), metricList.reload()]).then(() => undefined);
+  const queryClient = useQueryClient();
+  // Every cached scope is stale after a write: the lists on screen reload now
+  // (resolving once they are in), the others when next opened.
+  const reloadLists = () => queryClient.invalidateQueries({ queryKey: cmsKeys.articlesAll });
 
   /** Runs one write, then reloads, keeping every action disabled until the fresh list is in. */
   const runWrite = async (write: () => Promise<unknown>) => {
@@ -81,7 +87,7 @@ export function ArticlesCms() {
 
   return (
     <>
-      <main id="main" className="pt-12 pb-24">
+      <main id={isShown ? 'main' : undefined} className="pt-12 pb-24">
         <Container>
           <div className="grid gap-10 lg:grid-cols-[232px_minmax(0,1fr)] lg:gap-14">
             <aside className="lg:sticky lg:top-28 lg:self-start">

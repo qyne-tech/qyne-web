@@ -11,8 +11,10 @@ import {
   type ExerciseForm,
   type FormOption,
   type FormOptions,
+  type SheetLabels,
 } from './exercise-library-api';
 import type { CmsFieldError } from './cms-api';
+import { METRIC_UNITS } from './cms-query';
 
 /** How a column's cell is shown and edited. */
 export type CellKind =
@@ -129,12 +131,41 @@ function fixedOption(code: string, name = FIXED_LABELS[code] ?? code): FormOptio
   return { code, name, description: null, active: true, parents: {} };
 }
 
-/** A cell's text, as the sheet shows it: names, not codes. */
-export function formatCell(row: ExerciseForm, column: SheetColumn, options: FormOptions): string {
+/**
+ * The lists a column's cells read, loaded when the column is first used:
+ * none for typed text, the values the service fixes, or substitutes.
+ */
+export function columnMasters(column: SheetColumn): string[] {
+  if (column.kind === 'unit') return ['units', METRIC_UNITS];
+  return column.master ? [column.master] : [];
+}
+
+/**
+ * The row's own names for a column's codes, as options: what a search cell
+ * offers while the column's list is still loading, so the values already
+ * picked read as names and typing can start at once.
+ */
+export function labelOptions(column: SheetColumn, labels: SheetLabels = {}): FormOption[] {
+  const known = labels[column.kind === 'unit' ? 'units' : (column.master ?? '')] ?? {};
+  return Object.entries(known).map(([code, name]) => ({ code, name, description: null, active: true, parents: {} }));
+}
+
+/**
+ * A cell's text, as the sheet shows it: names, not codes. A name comes from
+ * the column's list once it is loaded, before that from the names the row
+ * came with (`labels`), and the code itself only when neither knows it.
+ */
+export function formatCell(
+  row: ExerciseForm,
+  column: SheetColumn,
+  options: FormOptions,
+  labels: SheetLabels = {},
+): string {
   const value = row[column.key];
   if (value === null || value === undefined) return '';
   const names = new Map(columnOptions(column, options).map((o) => [o.code, o.name]));
-  const name = (code: string) => names.get(code) ?? code;
+  const known = labels[column.kind === 'unit' ? 'units' : (column.master ?? '')] ?? {};
+  const name = (code: string) => names.get(code) ?? known[code] ?? code;
   switch (column.kind) {
     case 'yes-no':
       return value === true ? 'Yes' : '';

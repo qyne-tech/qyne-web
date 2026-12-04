@@ -221,4 +221,17 @@ describe('errors', () => {
     expect(error.status).toBe(0);
     expect(error.message).toMatch(/could not reach qyne-service/i);
   });
+
+  it('gives every request a time limit, so none can wait for ever', async () => {
+    respond(200, []);
+    await listAdminArticles('sleep');
+    expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('reports a request that ran out of time as status 0, saying so', async () => {
+    fetchMock.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+    const error = await failure(listAdminArticles('sleep'));
+    expect(error.status).toBe(0);
+    expect(error.message).toMatch(/took too long/i);
+  });
 });

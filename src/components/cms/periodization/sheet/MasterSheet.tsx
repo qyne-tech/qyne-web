@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { Panel, TextEditor, type EditEnd } from './CellEditor';
 import { DataGrid } from './DataGrid';
@@ -8,12 +9,12 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { ErrorBanner, StatusTag } from '../FormBits';
 import { Button } from '../../../primitives/Button';
 import { CmsApiError, type CmsFieldError } from '../../../../lib/cms-api';
+import { masterRowsQuery } from '../../../../lib/cms-query';
 import { fieldRoot } from '../../../../lib/exercise-form';
 import {
   createMasterRow,
   deleteMasterRow,
   isMetricUnitRows,
-  listMasterRows,
   updateMasterRow,
   type FormOption,
   type MasterFields,
@@ -142,9 +143,12 @@ export function MasterSheet({
     rowsRef.current = rows;
   }, [rows]);
 
+  const queryClient = useQueryClient();
+
+  // After a write: always asks the service again, and the cache gets the fresh rows.
   const load = useCallback(async () => {
     try {
-      const data = await listMasterRows(masterRef.current.name, true);
+      const data = await queryClient.fetchQuery({ ...masterRowsQuery(masterRef.current.name), staleTime: 0 });
       const loaded = (isMetricUnitRows(data) ? data : (data as MasterRow[])).map((r) => toRowState(masterRef.current, r));
       setRows((current) => [
         ...current.filter((r) => r.excelRow !== undefined && isDirty(r)),
@@ -154,11 +158,12 @@ export function MasterSheet({
     } catch {
       setLoadState('error');
     }
-  }, []);
+  }, [queryClient]);
 
+  // First open: answered from the cache if this master's rows are there and current.
   useEffect(() => {
     let isLive = true;
-    void listMasterRows(master.name, true).then(
+    void queryClient.fetchQuery(masterRowsQuery(master.name)).then(
       (data) => {
         if (!isLive) return;
         setRows((isMetricUnitRows(data) ? data : (data as MasterRow[])).map((r) => toRowState(masterRef.current, r)));
@@ -169,7 +174,7 @@ export function MasterSheet({
     return () => {
       isLive = false;
     };
-  }, [master.name]);
+  }, [master.name, queryClient]);
 
   // Rows an import could not save: on top, red, with their Excel row.
   const [handledImport, setHandledImport] = useState<number>();
@@ -443,38 +448,27 @@ export function MasterSheet({
   );
 }
 
-/** Each parent column's choices: the rows of the master it points at, retired ones marked. */
+/**
+ * Each parent column's choices: the rows of the master it points at, retired
+ * ones marked. From the CMS query cache, so a parent master already loaded is
+ * not asked for again, and a master write reloads it.
+ */
 function useParentOptions(master: MasterSummary): Record<string, FormOption[]> {
-  const [options, setOptions] = useState<Record<string, FormOption[]>>({});
-  const masterRef = useRef(master);
-  useEffect(() => {
-    masterRef.current = master;
-  }, [master]);
-  useEffect(() => {
-    const master = masterRef.current;
-    let isLive = true;
-    const parents = master.columns.fields.filter((f) => f.master);
-    void Promise.all(
-      parents.map(async (f) => {
-        const rows = await listMasterRows(f.master ?? '', true);
-        const list: FormOption[] = isMetricUnitRows(rows)
-          ? []
-          : (rows as MasterRow[]).map((r) => ({
-              code: r.code,
-              name: master.name === 'metric_units' ? r.code : r.name,
-              description: null,
-              active: r.active,
-              parents: {},
-            }));
-        return [f.field, list] as const;
-      }),
-    ).then(
-      (entries) => isLive && setOptions(Object.fromEntries(entries)),
-      () => undefined,
-    );
-    return () => {
-      isLive = false;
-    };
-  }, [master.name]);
+  const parents = master.columns.fields.filter((f) => f.master);
+  const results = useQueries({ queries: parents.map((f) => masterRowsQuery(f.master ?? '')) });
+  const options: Record<string, FormOption[]> = {};
+  parents.forEach((f, i) => {
+    const rows = results[i].data;
+    if (rows === undefined) return;
+    options[f.field] = isMetricUnitRows(rows)
+      ? []
+      : (rows as MasterRow[]).map((r) => ({
+          code: r.code,
+          name: master.name === 'metric_units' ? r.code : r.name,
+          description: null,
+          active: r.active,
+          parents: {},
+        }));
+  });
   return options;
 }

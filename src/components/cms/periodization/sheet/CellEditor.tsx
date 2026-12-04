@@ -10,8 +10,15 @@ import type {
   EquipmentGroup,
   ExerciseForm,
   FormOptions,
+  SheetLabels,
 } from '../../../../lib/exercise-library-api';
-import { columnOptions, type SheetColumn } from '../../../../lib/exercise-sheet';
+import { columnOptions, labelOptions, type SheetColumn } from '../../../../lib/exercise-sheet';
+
+/** Whether the lists a column edits with are here yet. */
+export type ListState = 'ready' | 'loading' | 'error';
+
+/** Kinds that show a list to pick from, and so wait for it. Search kinds accept typing at once. */
+const WAITS_FOR_LIST = new Set<SheetColumn['kind']>(['pick-one', 'pick-many', 'level', 'unit', 'equipment']);
 
 /** How an edit ends: kept or dropped, and where the selection goes next. */
 export type EditEnd = 'stay' | 'down' | 'right' | 'left' | 'cancel';
@@ -25,6 +32,9 @@ export function CellEditor({
   column,
   row,
   options,
+  labels,
+  listState = 'ready',
+  onRetry,
   initialText,
   onChange,
   onEnd,
@@ -32,13 +42,29 @@ export function CellEditor({
   column: SheetColumn;
   row: ExerciseForm;
   options: FormOptions;
+  /** The row's own names for its codes: shown while the column's list loads. */
+  labels?: SheetLabels;
+  /** The column's lists: loaded on the cursor reaching the column, usually before the edit opens. */
+  listState?: ListState;
+  onRetry?: () => void;
   /** A key typed on the selected cell starts the edit with it. */
   initialText?: string;
   onChange: (value: ExerciseForm[keyof ExerciseForm]) => void;
   onEnd: (end: EditEnd) => void;
 }) {
   const value = row[column.key];
-  const list = columnOptions(column, options);
+  const isListReady = listState === 'ready';
+  // Until the list is here, the row's own names stand in, so picked values still read as names.
+  const list = isListReady ? columnOptions(column, options) : labelOptions(column, labels);
+  const note = isListReady ? null : <ListNote state={listState} onRetry={onRetry} />;
+
+  if (!isListReady && WAITS_FOR_LIST.has(column.kind)) {
+    return (
+      <Panel width={240} onClose={() => onEnd('stay')}>
+        {note}
+      </Panel>
+    );
+  }
 
   switch (column.kind) {
     case 'text':
@@ -88,6 +114,7 @@ export function CellEditor({
               autoFocus
               initialText={initialText}
             />
+            {note}
           </div>
         </Panel>
       );
@@ -105,6 +132,7 @@ export function CellEditor({
               autoFocus
               initialText={initialText}
             />
+            {note}
           </div>
         </Panel>
       );
@@ -143,6 +171,22 @@ export function CellEditor({
       // Toggled straight from the cell; there is nothing to open.
       return null;
   }
+}
+
+/** A list still loading, or one that failed, with a way to ask again. */
+function ListNote({ state, onRetry }: { state: ListState; onRetry?: () => void }) {
+  return state === 'error' ? (
+    <p className="px-3 py-2.5 text-[13px] text-danger">
+      The list could not be loaded.{' '}
+      <button type="button" className="text-ink underline" onClick={onRetry}>
+        Try again
+      </button>
+    </p>
+  ) : (
+    <p role="status" className="px-3 py-2.5 text-[13px] text-muted">
+      Loading the list…
+    </p>
+  );
 }
 
 /** Text typed in the cell. Enter keeps it and moves down, Tab right, Esc drops it. */
