@@ -3,6 +3,7 @@ import { CmsGate } from '../components/cms/CmsGate';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ArticlesCms } from '../components/cms/ArticlesCms';
 import { PeriodizationCms } from '../components/cms/periodization/PeriodizationCms';
+import { TelemetryCms } from '../components/cms/telemetry/TelemetryCms';
 import { Nav } from '../components/layout/Nav';
 import { Container } from '../components/primitives/Container';
 import { Eyebrow } from '../components/primitives/Eyebrow';
@@ -16,18 +17,26 @@ const SECTIONS = [
     id: 'articles',
     label: 'Articles',
     intro: 'Add, edit, publish and order the articles behind every metric. Drafts are visible only here.',
+    access: 'writes go to',
   },
   {
     id: 'periodization',
     label: 'Periodization',
     intro: 'The exercise library the plan engine picks from, and the lists behind its dropdowns.',
+    access: 'writes go to',
+  },
+  {
+    id: 'telemetry',
+    label: 'Telemetry',
+    intro: 'How athletes use the app: what they open, when, and how fast it loads. Visible to admins only.',
+    access: 'reads from',
   },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]['id'];
 
 /**
- * The CMS: Articles and Periodization, one page. Picking a section swaps the
+ * The CMS: Articles, Periodization and Telemetry, one page. Picking a section swaps the
  * content below the header; nothing else on the site links here.
  *
  * Dev and staging only (see App.tsx): the service's write routes are
@@ -52,7 +61,7 @@ function CmsContent() {
     <QueryClientProvider client={queryClient}>
       <Seo
         title="CMS — QYNE"
-        description="QYNE’s articles and the periodization exercise library."
+        description="QYNE’s articles, the periodization exercise library and app usage."
         path="/cms"
         noindex
       />
@@ -70,7 +79,9 @@ function CmsContent() {
               <p className="mt-3 text-[15px] text-muted">{current.intro}</p>
             </div>
             <span className="shrink-0 font-mono text-[11px] font-medium tracking-[0.06em] text-warning">
-              {import.meta.env.DEV ? 'DEV ONLY · writes go to a local qyne-service' : 'STAGING · writes go to the staging qyne-service'}
+              {import.meta.env.DEV
+                ? `DEV ONLY · ${current.access} a local qyne-service`
+                : `STAGING · ${current.access} the staging qyne-service`}
             </span>
           </div>
           <div role="tablist" aria-label="CMS sections" className="mt-6 flex gap-1">
@@ -100,6 +111,13 @@ function CmsContent() {
         <main id={section === 'periodization' ? 'main' : undefined} hidden={section !== 'periodization'} className="pt-10 pb-24">
           <Container>
             <PeriodizationCms />
+          </Container>
+        </main>
+      )}
+      {visited.has('telemetry') && (
+        <main id={section === 'telemetry' ? 'main' : undefined} hidden={section !== 'telemetry'} className="pt-10 pb-24">
+          <Container>
+            <TelemetryCms />
           </Container>
         </main>
       )}

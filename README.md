@@ -72,8 +72,10 @@ without it contains none of the CMS's code. Until the admin guard lands
 (CMS-S1) the service's article write routes are open, so anyone who finds
 `staging.qyne.one/cms` can change staging's articles.
 
-`/cms` has two sections, switched in the page (no extra routes): **Articles**,
-above, and **Periodization**, the exercise library the plan engine picks from.
+`/cms` has three sections, switched in the page (no extra routes): **Articles**,
+above; **Periodization**, the exercise library the plan engine picks from; and
+**Telemetry**, how athletes use the app.
+
 Periodization is a spreadsheet, laid out like the expert's workbook: an
 `exercises` tab (one row per exercise, master values searched as you type) and
 one tab per master list (all 26). A row saves when you leave it.
@@ -86,6 +88,15 @@ with their Excel row number. The workbook is read and written in the browser
 `read-excel-file` / `write-excel-file` libraries load only when used). The
 service's `/exercise-library` routes are open until CMS-S1, like the article
 routes.
+
+Telemetry only reads, from the service's admin-only `/usage/summary`,
+`/usage/users` and `/usage/events`: use per day and hour, the most and least
+used features, the range tabs picked in each metric, load times, sign-ups and
+device connections, and each athlete's clicks with their times. The service
+keeps clicks for 180 days and records in its audit log every read that names an
+athlete. A service without those routes answers 404, which the page explains.
+What the page works out from the figures is in
+[`src/lib/usage-report.ts`](src/lib/usage-report.ts).
 
 In dev the CMS calls `/cms-api`, which Vite proxies to `CMS_API_TARGET` — a
 qyne-service running on your machine. Make sure the local service's own
@@ -109,12 +120,12 @@ src/
     primitives/  Button, Card, Logo, Eyebrow, Tag
     animations/  ScrollReveal, Stagger, AnimatedCounter
     visuals/     product mockups (dashboard, phone, recovery ring)
-    cms/         the CMS sections: articles, and periodization (the sheets, import/export)
+    cms/         the CMS sections: articles, periodization (the sheets, import/export), and telemetry (app usage)
   pages/         one component per route
   hooks/         shared React hooks
   data/          static content (article categories, metric reference)
   lib/           site config/nav (`site.ts`), the articles and CMS API clients, the exercise
-                 sheet and workbook models (pure, tested), sports data, `cn()` helper
+                 sheet, workbook and usage report models (pure, tested), sports data, `cn()` helper
   styles/        theme.css — the Tailwind v4 design tokens
 ```
 

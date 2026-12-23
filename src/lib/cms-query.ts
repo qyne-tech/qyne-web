@@ -8,6 +8,7 @@ import {
   type MasterRow,
   type MetricUnitRow,
 } from './exercise-library-api';
+import type { UsageDays } from './usage-api';
 
 /**
  * The CMS's data in memory: one TanStack Query cache for the `/cms` page.
@@ -35,12 +36,19 @@ export const cmsKeys = {
   /** The exercise sheet's first page for one status tab, search and sort. */
   exercisePage: (params: { statuses: readonly string[]; query: string; sort: string }) =>
     ['cms', 'exercise-page', params] as const,
+  /** Usage over some days: every athlete's, or one's. */
+  usageSummary: (days: UsageDays, userId: string | null) =>
+    ['cms', 'usage-summary', days.from, days.to, userId] as const,
+  usageAthletes: (days: UsageDays) => ['cms', 'usage-athletes', days.from, days.to] as const,
+  usageEvents: (days: UsageDays, userId: string) =>
+    ['cms', 'usage-events', days.from, days.to, userId] as const,
 } satisfies Record<string, QueryKey | ((...args: never[]) => QueryKey)>;
 
 /**
  * The page's query client. Nothing refetches on its own: a CMS is edited
  * here, so data only changes when this page writes it, and those writes
- * invalidate what they changed. One retry rides out a blip; a second
+ * invalidate what they changed. App usage is the exception, and sets its own
+ * `staleTime` (`useUsage`). One retry rides out a blip; a second
  * failure shows the screen's Try again.
  */
 export function createCmsQueryClient(): QueryClient {
